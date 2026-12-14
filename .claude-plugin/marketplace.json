@@ -10,8 +10,8 @@
     {
       "name": "stackshot",
       "source": "./",
-      "description": "The stackshot stack's shared hooks (board repo guard, build stops, watch and wait-loop guards, page gate, gbrain write-back), the spawn skill and the executor, deep-engineer and sweeper agents.",
-      "version": "0.1.16",
+      "description": "The stackshot stack's shared hooks (board repo guard, build stops, watch and wait-loop guards, page gate), the spawn skill and the executor, deep-engineer and sweeper agents.",
+      "version": "0.1.17",
       "license": "MIT"
     }
   ]
