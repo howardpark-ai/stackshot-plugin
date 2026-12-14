@@ -501,92 +501,6 @@ class ProjectPageKeeper(Neutral):
             self.assertEqual(out.strip(), "pages-stub keeper")
 
 
-class GbrainWriteback(Neutral):
-    def stub_gbrain(self, home):
-        out = os.path.join(home, "gbrain-ran.txt")
-        path = os.path.join(home, "gbrain-stub")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write('#!/bin/sh\ncat >/dev/null\n'
-                    f'printf "%s|openai=%s|lane=%s\\n" "$*" "${{OPENAI_API_KEY:-unset}}" "${{GBRAIN_HOOK_LANE:-}}" > "{out}"\n')
-        os.chmod(path, 0o755)
-        return path, out
-
-    def wait_for(self, path):
-        deadline = time.time() + 10
-        while not os.path.exists(path) and time.time() < deadline:
-            time.sleep(0.1)
-        return os.path.exists(path)
-
-    def test_runs_the_stub_detached(self):
-        with temp_home() as home:
-            stub, out = self.stub_gbrain(home)
-            env = env_for(home, GBRAIN_WRITEBACK_BIN=stub, OPENAI_API_KEY="k-test")
-            payload = {"session_id": "s", "cwd": home, "hook_event_name": "Stop"}
-            o, e = self.hook("gbrain-writeback-hook.sh", payload, env)
-            self.assertEqual((o, e), ("", ""))
-            self.assertTrue(self.wait_for(out))
-            line = S.read(out).strip()
-            self.assertEqual(line, "hook stop|openai=k-test|lane=harness")       # no unset setting: the variable stays
-
-    def test_unset_env_is_a_setting(self):
-        with temp_home() as home:
-            stub, out = self.stub_gbrain(home)
-            env = env_for(home, GBRAIN_WRITEBACK_BIN=stub, OPENAI_API_KEY="k-test", STACKSHOT_PLUGIN_GBRAIN_UNSET_ENV="OPENAI_API_KEY")
-            self.hook("gbrain-writeback-hook.sh", {"session_id": "s", "cwd": home}, env)
-            self.assertTrue(self.wait_for(out))
-            self.assertIn("openai=unset", S.read(out))
-
-    def test_own_work_folders_are_skipped(self):
-        with temp_home() as home:
-            stub, out = self.stub_gbrain(home)
-            env = env_for(home, GBRAIN_WRITEBACK_BIN=stub)
-            self.hook("gbrain-writeback-hook.sh", {"session_id": "s", "cwd": os.path.join(home, ".gbrain", "x")}, env)
-            time.sleep(1)
-            self.assertFalse(os.path.exists(out))
-
-    def test_no_gbrain_is_one_line(self):
-        with temp_home() as home:
-            o, e = self.hook("gbrain-writeback-hook.sh", {"session_id": "s", "cwd": home}, env_for(home))
-            self.assertEqual(o, "")
-            self.assertEqual(len(e.strip().splitlines()), 1)
-            self.assertIn("gbrain is not on PATH", e)
-
-    def bare_bin(self, home, drop):
-        """A PATH folder of symlinks to the system tools the hook uses, without the names in `drop`."""
-        d = os.path.join(home, "bare-bin")
-        os.makedirs(d)
-        for name in ("timeout", "cat", "sed", "head", "env", "dirname", "python3", "setsid", "nohup"):
-            src = shutil.which(name)
-            if src and name not in drop:
-                os.symlink(src, os.path.join(d, name))
-        return d
-
-    def run_bare(self, home, bindir, stub):
-        env = env_for(home, GBRAIN_WRITEBACK_BIN=stub, PATH=bindir)
-        path = os.path.join(S.HOOKS, "gbrain-writeback-hook.sh")
-        r = subprocess.run([shutil.which("bash"), path], input=json.dumps({"session_id": "s", "cwd": home}), capture_output=True,
-                           text=True, env=env, timeout=30, cwd=home)
-        return r.returncode, r.stdout, r.stderr
-
-    def test_without_setsid_nohup_detaches(self):
-        with temp_home() as home:
-            stub, out = self.stub_gbrain(home)
-            code, o, e = self.run_bare(home, self.bare_bin(home, drop=("setsid",)), stub)
-            self.assertEqual((code, o, e), (0, "", ""))
-            self.assertTrue(self.wait_for(out))
-            self.assertEqual(S.read(out).strip(), "hook stop|openai=unset|lane=harness")
-
-    def test_without_setsid_or_nohup_is_one_line(self):
-        with temp_home() as home:
-            stub, out = self.stub_gbrain(home)
-            code, o, e = self.run_bare(home, self.bare_bin(home, drop=("setsid", "nohup")), stub)
-            self.assertEqual((code, o), (0, ""))
-            self.assertEqual(len(e.strip().splitlines()), 1)
-            self.assertIn("neither setsid nor nohup", e)
-            time.sleep(1)
-            self.assertFalse(os.path.exists(out))
-
-
 class Layout(unittest.TestCase):
     def test_manifests_and_hook_files(self):
         root = S.ROOT
@@ -604,7 +518,7 @@ class Layout(unittest.TestCase):
                     self.assertTrue(os.path.isfile(os.path.join(root, rel)), rel)
                     seen.add(os.path.basename(rel))
         wanted = {"board-repo-guard.py", "build-stops.py", "front-watch-gate.py", "claude-project-page.sh", "prompt-stamp.py",
-                  "post-tool-note.py", "wait-loop-guard.py", "recurring-job-note.py", "gbrain-writeback-hook.sh",
+                  "post-tool-note.py", "wait-loop-guard.py", "recurring-job-note.py",
                   "gbrain-redirect-guard.py", "subagent-model-gate.py", "handoff-item-note.py",
                   "no-ask-watch.py"}
         self.assertEqual(seen, wanted)

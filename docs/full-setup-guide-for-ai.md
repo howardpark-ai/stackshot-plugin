@@ -65,7 +65,6 @@ memory and gbrain's own steps cover them), anchor-hub, other client machines, th
 | gbrain | upstream `github.com/garrytan/gbrain`, MIT; needs `bun` 1.4.4+; install `bun install -g github:garrytan/gbrain#latest-stable`; home `~/.gbrain` |
 | gbrain keyless start | `gbrain init --pglite --no-embedding`: local file database, keyword search, no model call. PGLite admits one process at a time |
 | gbrain for Claude Code | `gbrain setup claude-code` (`--dry-run` first, `--remove` undoes): stdio MCP entry in `~/.claude.json` (the memory verbs, `serve --surface starter`), hooks `SessionStart` and `UserPromptSubmit` in `~/.claude/settings.json` (command `gbrain hook session-start` / `user-prompt`), a brain-first block between markers in `~/.claude/CLAUDE.md`, a receipt `~/.gbrain-connection-claude-code-gbrain.json`. Its plan has two decisions, `capture` (gbrain's own Stop and SessionEnd hooks and transcript capture) and `providers` (a paid model), both declined by default. Needs `~/.claude/` to exist |
-| gbrain write-back | the plugin's Stop hook calls `gbrain hook stop` detached with `GBRAIN_HOOK_LANE=harness GBRAIN_STOP_PUSH=0`; extraction runs only when `memory.auto_writeback` is `salient` or `all` (unset: no Stop-turn capture) |
 | Rulebook template | `templates/RULES.md` in the plugin (also in the plugin cache under `~/.claude/plugins/cache/stackshot-plugin/stackshot/<version>/templates/`) |
 | Rulebook import | one line `@~/<folder>/RULES.md` in `~/.claude/CLAUDE.md` |
 | Connector names | the board's: **Stackshot** (tools `mcp__claude_ai_Stackshot__<tool>`); gbrain's, if a claude.ai connector is made: a name the user picks |
@@ -84,7 +83,7 @@ memory and gbrain's own steps cover them), anchor-hub, other client machines, th
 ### Leave at the defaults
 
 `item_ref_patterns`, `agent_namespaces`, `stackshot_toml_fallbacks`, `prompt_skip_prefixes`, `portal_prefixes`, `github_entry`,
-`connector_entries`, `workspace_ids`, `gbrain_entries`, `gbrain_lookup_command`, `gbrain_moved_banner`, `gbrain_moved_keep`, `gbrain_moved_write_hint`, `gbrain_move_permit_cli`, `gbrain_newpage_patterns`, `gbrain_newpage_org`, `gbrain_newpage_hint`, `gbrain_direct_exclude`, `gbrain_unset_env`, `no_poll_hosts`, `no_poll_note`, `ci_runs_hint`: see the
+`connector_entries`, `workspace_ids`, `gbrain_entries`, `gbrain_lookup_command`, `gbrain_moved_banner`, `gbrain_moved_keep`, `gbrain_moved_write_hint`, `gbrain_move_permit_cli`, `gbrain_newpage_patterns`, `gbrain_newpage_org`, `gbrain_newpage_hint`, `gbrain_direct_exclude`, `no_poll_hosts`, `no_poll_note`, `ci_runs_hint`: see the
 plugin's settings page (`docs/settings.md`). Set `portal_prefixes` and the entry ids only if the user runs an MCP portal.
 
 ## 4. Procedure
@@ -292,7 +291,6 @@ off; Claude Code shows them only with `claude --debug hooks`. They are not error
 | What you see | Likely cause | Do this |
 |---|---|---|
 | `stackshot-plugin: ...: no pages.py in ...` | the board's checkout is not at `~/stackshot` | set `stackshot_dir` |
-| `gbrain is not on PATH; the write-back is off` | no gbrain, or `~/.bun/bin` missing | the hook adds `~/.bun/bin`; check the binary |
 | the page gate speaks twice | `project-page.sh` entries in `settings.json` | remove them (step 4) |
 | `gbrain setup claude-code`: `workspace directory does not exist` | `~/.claude` missing | step 0 |
 | `gbrain doctor`: `harness_wiring` warns the per-turn hook is not loaded; `turn_hook_not_loaded` | a `claude plugin install/enable/disable/uninstall` dropped gbrain's marker | `gbrain setup claude-code --remove`, then `gbrain setup claude-code` |

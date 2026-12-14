@@ -1,7 +1,7 @@
 {
   "name": "stackshot",
-  "version": "0.1.16",
-  "description": "The stackshot stack's shared Claude Code pieces in one plugin: the board and page-gate hooks, the front-agent build stops, the watch and wait-loop guards, gbrain write-back, the spawn skill and the executor, deep-engineer and sweeper agents.",
+  "version": "0.1.17",
+  "description": "The stackshot stack's shared Claude Code pieces in one plugin: the board and page-gate hooks, the front-agent build stops, the watch and wait-loop guards, the spawn skill and the executor, deep-engineer and sweeper agents.",
   "author": {
     "name": "stackshot contributors"
   },

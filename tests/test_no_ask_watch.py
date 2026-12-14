@@ -728,7 +728,7 @@ class Registration(unittest.TestCase):
         self.assertEqual(h["command"], 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/no-ask-watch.py"')
         commands = " ".join(h["command"] for g in hooks for h in g["hooks"])
         self.assertIn("claude-project-page.sh", commands)                           # the existing Stop entries stay
-        self.assertIn("gbrain-writeback-hook.sh", commands)
+        self.assertNotIn("gbrain-writeback", commands)                             # the write-back hook is gone
 
     def test_manifests_carry_the_same_version(self):
         plugin = json.loads(S.read(os.path.join(S.ROOT, ".claude-plugin", "plugin.json")))
