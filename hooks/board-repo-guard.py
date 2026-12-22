@@ -102,12 +102,14 @@ ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 
 REFUSAL = ("Refused: `{what}` writes to the board repo {repo} directly. Sessions write the board only through stackshot's "
            "tools, which add the author header and keep stackshot's store in step with the issues: create, update, complete "
-           "or message an item through the stackshot connector (its create / update / complete / message tools) or the MCP "
+           "or message an item: on your own board with your mcp__stackshot__* tools if you have them, else (and for every "
+           "other board) through the stackshot connector (its create / update / complete / message tools) or the MCP "
            "portal's codemode.stackshot_create / stackshot_update / stackshot_complete / "
            "stackshot_message. Reads stay open: gh issue view / list, gh api GET, gh search. " + TAG)
 REFUSAL_MCP = ("Refused: `{what}` writes to the board repo {repo} directly through the GitHub connector{why}. Sessions write the "
                "board only through stackshot's tools, which add the author header and keep stackshot's store in step with the "
-               "issues: create, update, complete or message an item through the stackshot connector (its create / update / "
+               "issues: create, update, complete or message an item: on your own board with your mcp__stackshot__* tools if "
+               "you have them, else (and for every other board) through the stackshot connector (its create / update / "
                "complete / message tools) or the MCP portal's codemode.stackshot_create / stackshot_update / "
                "stackshot_complete / stackshot_message. Reads stay open: the GitHub connector's get_*, list_*, search_* and "
                "*_read tools. " + TAG)

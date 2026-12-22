@@ -196,6 +196,7 @@ class BoardRepoGuard(Neutral):
             out = bash("gh issue comment 1 -R acme/board -b hi")
             self.assertEqual(decision(out), "deny")
             self.assertIn("acme/board", reason(out))
+            self.assertIn("on your own board with your mcp__stackshot__* tools", reason(out))
             self.assertEqual(decision(bash("gh issue close 4 --repo acme/old-board")), "deny")
             self.assertEqual(decision(bash("gh api -X POST repos/acme/board/issues -f title=x")), "deny")
             self.assertEqual(decision(bash("gh issue view 1 -R acme/board")), "allow")
@@ -325,7 +326,9 @@ class BoardRepoGuard(Neutral):
             # with the stub checkout: the write is refused, the read passes
             stub = make_stub_stackshot(home)
             env = env_for(home, STACKSHOT_DIR=stub)
-            self.assertEqual(decision(self.hook("board-repo-guard.py", call, env)[0]), "deny")
+            denied = self.hook("board-repo-guard.py", call, env)[0]
+            self.assertEqual(decision(denied), "deny")
+            self.assertIn("on your own board with your mcp__stackshot__* tools", reason(denied))
             self.assertEqual(decision(self.hook("board-repo-guard.py", read, env)[0]), "allow")
             self.assertEqual(decision(self.hook("board-repo-guard.py", script, env)[0]), "deny")
             other = dict(call, tool_input={"owner": "acme", "repo": "elsewhere", "method": "create"})
