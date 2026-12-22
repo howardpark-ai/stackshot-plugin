@@ -5,6 +5,9 @@ where to write instead. Three checks, one lookup.
 1. Redirect stub. A renamed page leaves a stub behind: frontmatter `type: redirect`, `redirect_to: <slug>` (stackshot's
    rename_page.py writes it). gbrain itself accepts any write to a stub, so a session that writes to the old slug lands its edit on
    a page nobody reads. Refused, naming the page it points to.
+   A stub whose redirect_to is its own slug is the pointer of a page moved to another brain. Refused, naming the call that writes it
+   there with `board=`; the board is read from the stub's line "This page moved to ... under the same slug ...", when that line links
+   a repository named `<board>-brain`, and is left to the caller otherwise.
 2. Moved page. A page moved to another brain leaves a pointer page on this one, and gbrain accepts writes to it too, which land
    where the readers of the other brain never see them. The source of truth is the pointer's own banner, a line of its body that
    starts `> **` and says where the record is (setting gbrain_moved_banner). A write to such a page is refused; the text quotes
@@ -31,7 +34,8 @@ remove_tag, put_raw_data, takes_*), `from` (add_link, remove_link: the edge rend
 slug the portal script computes is not looked up. Reads (get_page, search, ...) are never touched. Not covered: capture (it names no
 page), delete_page, restore_page, revert_version.
 
-A row of the lookup is one line of four tab-separated columns (slug, type, redirect_to, banner). The script replaces a newline, a tab
+A row of the lookup is one line of four tab-separated columns (slug, type, redirect_to, banner; for a stub that names its own
+slug the last one holds its "This page moved to" line instead). The script replaces a newline, a tab
 and a carriage return in every one of them by a space, so a value a page holds cannot end its row or start another; the hook also
 splits the output only at line ends (\\n or \\r\\n, never at the other separators Python's splitlines knows) and takes a row that does
 not have exactly four columns as a broken answer, never as a page that is not there.
@@ -124,6 +128,12 @@ DEFAULT_BANNER = r"> \*\*The (?:\w+ )?record for this page is in [^\n]*"
 
 REFUSAL = ("{slug} is a redirect to {target}: write to {target} instead. (A stub left by a rename: frontmatter type: redirect, "
            "redirect_to: {target}. Refused by gbrain-redirect-guard.py; read {target} with get_page and make the change there.)")
+SELF_STUB = ("{slug} lives on {where}, not on this brain: this page is only its pointer (frontmatter type: redirect, redirect_to "
+             "names the page itself), and a write here is never read. Write it there instead: the same {tool} call on page {slug} "
+             "through the stackshot connector's {tool} tool (codemode.stackshot_{tool} in the MCP portal) with {board}; get_page "
+             "with the same board reads it. (Refused by gbrain-redirect-guard.py.)")
+MOVE_LINE = r"This page moved to [^\n]* under the same slug [^\n]*"      # of a stub that names its own slug; Postgres and Python
+BRAIN_REPO = re.compile(r"\]\(https://github\.com/[^/\s)]+/([A-Za-z0-9_.-]+)-brain/blob/")   # group 1: the board of that brain
 MOVED = ("{slug} has moved to another brain: this page is only its pointer (its banner says: \"{banner}\"), and an entry written "
          "here never reaches the readers of the brain it moved to. Write it there instead: the same {tool} call with the same "
          "arguments, on page {target}.{hint} Reads of {slug} stay open.{permit} (Refused by gbrain-redirect-guard.py.)")
@@ -241,7 +251,8 @@ def lookup_sql(sentinel=None):
            "begin transaction read only;\n"
            "select %s, %s, %s, %s from pages p " % (
                _flat("p.slug"), _flat("p.type::text"), _flat("coalesce(p.frontmatter->>'redirect_to','')"),
-               _flat("coalesce(substring(p.compiled_truth from :'banner'),'')")) +
+               _flat("coalesce(substring(p.compiled_truth from case when p.type::text = 'redirect' "
+                     "and lower(p.frontmatter->>'redirect_to') = p.slug then '%s' else :'banner' end),'')" % MOVE_LINE)) +
            "join jsonb_to_recordset(:'rows'::jsonb) as w(slug text, src text) "
            "on p.slug = w.slug and (w.src is null or p.source_id = w.src) "
            "where p.deleted_at is null;\n"
@@ -498,9 +509,12 @@ def lookup_cli(pairs, deadline, banner_re):
         fm = fm.group(1) if fm else ""
         typ = d.get("type") or (re.search(r"(?m)^type:\s*['\"]?([\w-]+)", fm) or [None, None])[1] or ""
         m = re.search(r"(?m)^redirect_to:\s*['\"]?([^'\"\n]+?)['\"]?\s*$", fm)
-        b = banner_re.search(content)
-        found[slug] = {"exists": True, "type": typ, "redirect_to": m.group(1).strip() if (m and typ == "redirect") else "",
-                       "banner": b.group(1).strip() if b else ""}
+        to = m.group(1).strip() if (m and typ == "redirect") else ""
+        if to.lower() == slug:
+            b = re.search("(%s)" % MOVE_LINE, content)
+        else:
+            b = banner_re.search(content)
+        found[slug] = {"exists": True, "type": typ, "redirect_to": to, "banner": b.group(1).strip() if b else ""}
     return found
 
 
@@ -561,6 +575,17 @@ def banner_lead(banner):
     return (text[:160] + "...") if len(text) > 160 else text
 
 
+def self_stub_refusal(slug, tool, move_line):
+    m = BRAIN_REPO.search(move_line)
+    if m:
+        where = "the brain of board %s (the pointer links to %s-brain)" % (m.group(1), m.group(1))
+        board = 'board="%s"' % m.group(1)
+    else:
+        where = "another board's brain"
+        board = "board=<name>, the board it moved to"
+    return SELF_STUB.format(slug=slug, tool=tool, where=where, board=board)
+
+
 def newpage_why(slug, content, patterns, org):
     """Why a NEW page at this slug belongs on the other brain ('' when it does not): its slug matches a pattern of the setting
     gbrain_newpage_patterns, or a people / projects / companies page carries the frontmatter line `org: <gbrain_newpage_org>`."""
@@ -595,7 +620,9 @@ def refusals(pairs, info):
         if i is None or (slug, tool) in done:
             continue
         done.add((slug, tool))
-        if i["type"] == "redirect":
+        if i["type"] == "redirect" and i["redirect_to"].lower() == slug:
+            lines.append(self_stub_refusal(slug, tool, i["banner"]))
+        elif i["type"] == "redirect":
             lines.append(REFUSAL.format(slug=slug, target=i["redirect_to"] or "the page named in its redirect_to"))
         elif kept(slug, keep):
             continue
