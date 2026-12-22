@@ -728,7 +728,9 @@ class RowShape(unittest.TestCase):
     the script is checked as text (and its replacement set applied to a crafted value by the same rule), and the parser against the
     stand-ins, which print what they are given as it is."""
 
-    COLUMNS = ("p.slug", "p.type::text", "coalesce(p.frontmatter->>'redirect_to','')", "coalesce(substring(p.compiled_truth from :'banner'),'')")
+    COLUMNS = ("p.slug", "p.type::text", "coalesce(p.frontmatter->>'redirect_to','')", 
+               "coalesce(substring(p.compiled_truth from case when p.type::text = 'redirect' and lower(p.frontmatter->>'redirect_to') = "
+               "p.slug then 'This page moved to [^\\n]* under the same slug [^\\n]*' else :'banner' end),'')")
 
     @staticmethod
     def module(home):

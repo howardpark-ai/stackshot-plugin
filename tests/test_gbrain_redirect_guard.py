@@ -33,6 +33,8 @@ for w in json.loads(args["rows"]):
     if not isinstance(p, dict):
         continue
     m = rx.search(p.get("body", ""))
+    if p.get("type") == "redirect" and p.get("redirect_to", "").lower() == w["slug"]:   # the lookup's column for a self stub
+        m = re.search(r"(This page moved to [^\\n]*)", p.get("body", ""))
     print("\\t".join([w["slug"], p.get("type", "note"), p.get("redirect_to", ""), m.group(1) if m else ""]))
 '''
 
@@ -185,6 +187,50 @@ class RedirectStub(Guard):
             self.assertEqual(self.verdict(e, GB + "add_tag", {"slug": STUB, "tag": "x"}, env=env)[0], "deny")
             e.set_pages(dict(e.default_pages(), _psql_fail=True))
             self.assertEqual(self.verdict(e, GB + "add_tag", {"slug": STUB, "tag": "x"})[0], "deny")
+
+
+SELF = "projects/delta"
+
+
+def self_stub(link):
+    """The pointer a move to another brain leaves: type redirect, redirect_to its own slug."""
+    return {"type": "redirect", "redirect_to": SELF,
+            "body": "# moved to the new brain\n\nThis page moved to the new brain under the same slug `%s`: %s\n\n" % (SELF, link)}
+
+
+class SelfNamingStub(Guard):
+    def both(self, pages, slug=SELF):
+        """(decision, reason) by psql, checked to be the same by the CLI fallback."""
+        with temp_home() as home:
+            e = Env(home, pages)
+            d = self.verdict(e, GB + "add_timeline_entry", self.entry(slug))
+            cli = dict(e.env, PSQL_BIN="/nonexistent/psql")
+            self.assertEqual(self.verdict(e, GB + "add_timeline_entry", self.entry(slug), env=cli), d)
+            return d
+
+    def test_it_names_the_board_of_the_brain_the_stub_links(self):
+        d, why = self.both({SELF: self_stub("[delta](https://github.com/acme/acme-dev-brain/blob/main/projects/delta.md)")})
+        self.assertEqual(d, "deny")
+        self.assertNotIn(f"{SELF} is a redirect to {SELF}", why)
+        self.assertIn(f"{SELF} lives on the brain of board acme-dev", why)
+        self.assertIn('the same add_timeline_entry call', why)
+        self.assertIn('codemode.stackshot_add_timeline_entry', why)
+        self.assertIn('board="acme-dev"', why)
+
+    def test_a_board_the_stub_does_not_tell_is_not_guessed(self):
+        for link in ("delta (no link: no --to-mirror was given)", "[delta](https://wiki.example/delta)",
+                     "[delta](https://github.com/acme/notes/blob/main/projects/delta.md)"):
+            d, why = self.both({SELF: self_stub(link)})
+            self.assertEqual(d, "deny", link)
+            self.assertIn(f"{SELF} lives on another board's brain", why, link)
+            self.assertIn("board=<name>", why, link)
+            self.assertNotIn('board="', why, link)
+
+    def test_a_self_stub_is_refused_whatever_a_permit_says(self):
+        with temp_home() as home:
+            e = Env(home, {SELF: self_stub("x")})
+            e.permit([SELF])
+            self.assertEqual(self.verdict(e, GB + "add_tag", {"slug": SELF, "tag": "x"})[0], "deny")
 
 
 class MovedPage(Guard):
