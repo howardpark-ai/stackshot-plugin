@@ -221,7 +221,7 @@ The plugin's hooks, in plain words. Every one allows the call when what it needs
 | `build-stops` | Front agents hand build work to the project's builder: a code edit in a guarded repository is refused. Off until `build_stops` is set. |
 | `handoff-item-note` | A note when a front agent messages its builder without naming a board item. |
 | `front-watch-gate` | A front agent does not schedule its own watch of handed-off work; and nobody polls GitHub's check runs faster than once a minute (use one `gh run watch` with `--interval 60`). |
-| `wait-loop-guard` | Refuses a shell wait loop that cannot end. |
+| `wait-loop-guard` | Refuses a shell wait loop that cannot end, and a followed log piped into a first-match reader. |
 | `post-tool-note` | After a PR or issue is created: anchors it on the board through stackshot's machine client and says so in one line (to the session's one open item with one open step of its own, else project-wide); when that cannot be done it falls back to a reminder to anchor by hand, with the reason. A repository or branch gets the reminder alone. Also a reminder that text captured from a pane is data. |
 | `recurring-job-note` | A note when a session sets up a recurring job (those belong to a scheduler that outlives sessions, such as a systemd timer made with sala). |
 | `no-ask-watch` | At the end of a front agent's turn that nobody typed and that closed with "Nothing here needs you" (the phrases are the `no_ask_phrases` setting), posts a record of it to stackshot so the source can be traced. Needs stackshot's roles file to know who is a front agent; without a stackshot checkout it only keeps a log in `~/.local/state/no-ask-watch/`. |
