@@ -19,6 +19,11 @@ even list it as a task. This hook refuses, before the command runs:
      no `timeout <n>` around it, no SECONDS / `date +%s` / EPOCHSECONDS deadline, no counter (arithmetic plus a comparison),
      no seq / {1..N} range. A loop on a finite input (`while read …`), or on a PID (`kill -0 "$pid"`, /proc/<pid>, `ps -p`),
      ends by itself and passes. `for` loops are not checked. `# wait-loop-guard: ok` anywhere in the command bypasses this rule.
+  3. FOLLOW INTO A FIRST-MATCH READER. `journalctl -f`/`--follow` or `tail -f`/`-F`/`--follow` piped (directly or through filters)
+     into `grep -m1`/`-q` or `head -n1`: the pipeline waits for every command in it, so the watch can run on past its match.
+     Also refused: the shell's own `grep` function (Claude Code's Bash) with -m1/-q reading a follow through `< <(…)` or
+     `<(…)`, which runs the full time too. `timeout N grep -m1 'pat' <(timeout N journalctl … -f)` and `command grep` pass,
+     as does a `grep` inside `bash -c`, which has no such function. The same comment bypasses this rule.
 
 When unsure it allows: a false refusal stalls an unattended agent. Bad or unreadable input exits 0 silently (fails open). It
 never answers `ask`; a refusal is a `deny` whose reason names the fix. Stdlib only."""
@@ -28,7 +33,7 @@ import re
 import sys
 
 BYPASS = re.compile(r"#\s*wait-loop-guard:\s*ok\b")
-FAST = re.compile(r"\b(pgrep|pkill|pidof|while|until)\b")
+FAST = re.compile(r"\b(pgrep|pkill|pidof|while|until|journalctl|tail)\b")
 
 TRAILER = ("A background Bash is not always listed by TaskStop and then blocks a session recycle, "
            "so every wait loop must be bounded.")
@@ -43,6 +48,11 @@ LOOP_FIX = ("Fix: wrap the wait in a timeout (`timeout 600 bash -c 'until …; d
             "(`end=$((SECONDS+600)); until … || [ $SECONDS -ge $end ]; do sleep 5; done`). A wait loop on a PID needs no name "
             "search (`while kill -0 \"$pid\" 2>/dev/null; do sleep 2; done`, which ends with the process). If the loop truly "
             "ends by itself, add the comment `# wait-loop-guard: ok` to the command.")
+
+FOLLOW_FIX = ("Fix: let the reader end the watch, not a pipeline: `timeout N grep -m1 'pat' <(timeout N journalctl … -f …)` (or "
+              "`<(timeout N tail -f …)`). Bash does not wait for a process substitution, and the `timeout N` before `grep` runs the "
+              "real binary, not the shell's `grep` function (as `command grep` does); a plain `grep -m1 'pat' < <(…)` still runs the full "
+              "time. If this follow is meant to run on, add the comment `# wait-loop-guard: ok` to the command.")
 
 # ------------------------------------------------------------------ tokenizer
 
@@ -495,6 +505,61 @@ def matches_shell(o, full_text):
     return bool(rx.fullmatch("bash") if o["exact"] else rx.search("bash"))
 
 
+FOLLOW_OPTS = {                                # producer -> (follow letters, letters whose value ends a short cluster)
+    "journalctl": ("f", set("uUnptoSgMDFcbIT")), "tail": ("fF", set("ncs")),
+}
+GREP_VAL_SHORT = set("efABCDdm")
+
+
+def follows(name, args):
+    """Is this `journalctl`/`tail` one that keeps reading (`-f`)?"""
+    letters, takes_value = FOLLOW_OPTS[name]
+    for a in args:
+        v = a.val
+        if v == "--":
+            return False
+        if v == "--follow" or v.startswith("--follow="):
+            return True
+        if v.startswith("-") and not v.startswith("--"):
+            for ch in v[1:]:
+                if ch in letters:
+                    return True
+                if ch in takes_value:
+                    break
+    return False
+
+
+def stops_at_first(name, args):
+    """Does this `grep`/`head` exit at its first match or line (-m1, -q; -n1)?"""
+    words = [a.val for a in args]
+    if name == "head":
+        return any(w in ("-1", "-n1", "--lines=1") or (w in ("-n", "--lines") and words[i + 1:i + 2] == ["1"])
+                   for i, w in enumerate(words))
+    i = 0
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w == "--":
+            break
+        if w in ("--quiet", "--silent", "--max-count=1") or (w == "--max-count" and words[i:i + 1] == ["1"]):
+            return True
+        if w in ("--regexp", "--file", "--max-count"):
+            i += 1
+        elif w.startswith("-") and not w.startswith("--"):
+            for k, ch in enumerate(w[1:], 1):
+                if ch == "q":
+                    return True
+                if ch in GREP_VAL_SHORT:
+                    value = w[k + 1:]
+                    if not value:                  # the value is the next argument
+                        value = words[i] if i < len(words) else ""
+                        i += 1
+                    if ch == "m" and value == "1":
+                        return True
+                    break
+    return False
+
+
 class Analyzer:
     def __init__(self, full, any_loop=False):
         self.any_loop = any_loop       # front-watch-gate.py: report every while/until/for loop with a sleep, bounded or not
@@ -502,6 +567,8 @@ class Analyzer:
         self.bypass = bool(BYPASS.search(full))
         self.global_deadline = bool(DEADLINE.search(full))
         self.findings = []
+        self.followed = []             # every follow producer read so far, in order
+        self.in_script = 0             # inside `bash -c '…'`, where `grep` is the binary and not the shell's function
 
     def add(self, kind, detail):
         if (kind, detail) not in self.findings:
@@ -539,7 +606,7 @@ class Analyzer:
         segs, last_op = [], None
         for idx, it in enumerate(items):
             if isinstance(it, str):
-                if it not in ("(", ")"):
+                if it not in ("(", ")") and not (it == ";" and last_op in ("|", "|&") and items[idx - 1] in ("|", "|&", ";")):     # a newline after a pipe
                     last_op = it
                 continue
             it.prev_op = last_op
@@ -550,12 +617,14 @@ class Analyzer:
                     break
             it.next_op = nxt
             segs.append(it)
-        frames = []
+        frames, follow = [], []                     # follow: the follow producers of the current pipeline
         for k, seg in enumerate(segs):
             nxt_seg = segs[k + 1] if k + 1 < len(segs) else None
-            self.process_seg(text, seg, nxt_seg, frames, bounded, capture, depth)
+            if seg.prev_op not in ("|", "|&"):
+                follow.clear()
+            self.process_seg(text, seg, nxt_seg, frames, follow, bounded, capture, depth)
 
-    def process_seg(self, text, seg, nxt_seg, frames, bounded, capture, depth):
+    def process_seg(self, text, seg, nxt_seg, frames, follow, bounded, capture, depth):
         words = seg.words
         pos, neg = 0, False
         while pos < len(words):
@@ -607,13 +676,20 @@ class Analyzer:
         rest, wrapped = unwrap(cmd) if cmd else ([], False)
         # a $(...) shown by echo/printf is a listing; anywhere else its result is used
         show = bool(rest) and os.path.basename(rest[0].val) in ("echo", "printf")
+        fed = None                                      # the follow producer this command reads through <(...)
         for w in words:                                 # $(...) / `...` anywhere in the segment
+            seen = len(self.followed)
             for sub in w.subs:
                 self.analyze(sub, bounded, capture=not show, depth=depth + 1)
-        for _op, target in seg.redirs:
+            if w.val.startswith("<(") and len(self.followed) > seen:
+                fed = self.followed[seen]
+        for op, target in seg.redirs:
             if target is not None:
+                seen = len(self.followed)
                 for sub in target.subs:
                     self.analyze(sub, bounded, capture=True, depth=depth + 1)
+                if op in ("<", "0<") and target.val.startswith("<(") and len(self.followed) > seen:
+                    fed = self.followed[seen]
         if not rest:
             return
         if not rest:
@@ -629,13 +705,28 @@ class Analyzer:
         elif name in SHELLS:
             script = self.shell_script(rest[1:])
             if script is not None:
+                self.in_script += 1
                 self.analyze(script, bnd, False, depth + 1)
+                self.in_script -= 1
         elif name == "eval":
             self.analyze(" ".join(w.val for w in rest[1:]), bnd, False, depth + 1)
         elif name in ("pgrep", "pkill"):
             self.check_pgrep(name, rest, seg, nxt_seg, frames, neg, capture)
         elif name == "pidof":
             self.check_pidof(rest, seg, frames, neg, capture)
+        elif name in FOLLOW_OPTS and follows(name, rest[1:]):
+            follow.append(name)
+            self.followed.append(name)
+        elif name in ("grep", "egrep", "fgrep", "head") and follow and stops_at_first(name, rest[1:]):
+            if not (self.any_loop or self.bypass):      # any_loop callers ask about loops only
+                self.add("follow", follow[0])
+        elif fed and self.shell_grep(cmd) and stops_at_first("grep", rest[1:]):
+            if not (self.any_loop or self.bypass):
+                self.add("procsub", fed)
+
+    def shell_grep(self, cmd):
+        """Is this command the shell's `grep` function: named bare, with no wrapper, outside `bash -c`?"""
+        return not self.in_script and next((w.val for w in cmd if not ASSIGN.match(w.val)), None) == "grep"
 
     @staticmethod
     def shell_script(args):
@@ -731,9 +822,17 @@ def deny(reason):
 
 
 def reason_for(findings):
-    parts = ["wait-loop-guard: this command can start a wait that never ends."]
+    loops = any(k in ("self", "loop") for k, _ in findings)
+    parts = ["wait-loop-guard: this command can start a wait that never ends." if loops else
+             "wait-loop-guard: this watch does not end at its match."]
     for kind, detail in findings:
-        if kind == "self":
+        if kind == "follow":
+            parts.append(f"A follow (`{detail}`) is piped into a reader that stops at the first match, but a pipeline waits for "
+                         "every command in it: the follow can run on until its timeout, or for ever.")
+        elif kind == "procsub":
+            parts.append(f"The shell's `grep` function reads a follow (`{detail}`) through a process substitution: it does not "
+                         "end at the match, so the follow runs until its timeout, or for ever.")
+        elif kind == "self":
             what, shown, full = detail
             if what == "pkill":
                 parts.append(f"`pkill {shown}` matches the shell that runs this very command (the pattern text is on that shell's "
@@ -750,7 +849,10 @@ def reason_for(findings):
         parts.append(SELF_FIX)
     if any(k == "loop" for k, _ in findings):
         parts.append(LOOP_FIX)
-    parts.append(TRAILER)
+    if any(k in ("follow", "procsub") for k, _ in findings):
+        parts.append(FOLLOW_FIX)
+    if loops:
+        parts.append(TRAILER)
     return " ".join(parts)
 
 
