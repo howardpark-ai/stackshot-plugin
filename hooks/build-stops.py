@@ -8,6 +8,7 @@ another project's session or the owner's own.
 
   (a) SessionStart (startup, resume, compact): one line telling the agent that its build work goes to its builder, with the item, the
       user-visible result and what done means, and that it may still read code. A project configured with "stopped": false gets this stop alone.
+      A subagent's own compaction gets nothing.
   (b) PreToolUse Edit, Write, MultiEdit, NotebookEdit: a file inside a guarded repository is refused, before any work is spent.
       Bash too, for the obvious writes whose target is inside one: a redirection, tee, sed/perl -i on an existing file, cp, mv,
       install, rsync, ln, rm, rmdir, touch, mkdir, truncate, and git apply, am, cherry-pick, revert, mv, rm. Reading always passes,
@@ -602,6 +603,8 @@ def main():
     if not isinstance(ev, dict):
         return 0
     event = str(ev.get("hook_event_name") or "")
+    if event == "SessionStart" and ev.get("agent_id"):     # a subagent's compaction (only its input carries agent_id): the line is the session's own
+        return 0
     if not PROJECTS or not os.path.isfile(ROLES):
         if event == "SessionStart":              # once a session: the stops are off, and why
             _config.note("build-stops", "no `build_stops` setting or no stackshot roles file; the front-agent stops are off")
