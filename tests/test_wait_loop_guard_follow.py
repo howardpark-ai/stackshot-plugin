@@ -63,6 +63,10 @@ ALLOWED = [
     "grep -m1 ready < <(tail -n 200 app.log)",
     "grep -m1 ready <(journalctl -u app.service -n 200)",
     "grep -m1 ready < <(tail -f app.log)   # wait-loop-guard: ok",
+    "timeout 30 tail -f app.log | tee out.txt; grep -q ERROR out.txt",
+    "timeout 30 tail -f app.log | cat > out.txt\nhead -n1 out.txt",
+    "timeout 30 journalctl -f -u app | cat > out.txt\nif grep -q ready out.txt; then echo up; fi",
+    "timeout 30 tail -f app.log | grep foo; echo done; ls | grep -q x",
 ]
 
 

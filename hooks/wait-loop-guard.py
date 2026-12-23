@@ -606,7 +606,7 @@ class Analyzer:
         segs, last_op = [], None
         for idx, it in enumerate(items):
             if isinstance(it, str):
-                if it not in ("(", ")") and not (it == ";" and last_op in ("|", "|&")):     # a newline after a pipe
+                if it not in ("(", ")") and not (it == ";" and last_op in ("|", "|&") and items[idx - 1] in ("|", "|&", ";")):     # a newline after a pipe
                     last_op = it
                 continue
             it.prev_op = last_op
