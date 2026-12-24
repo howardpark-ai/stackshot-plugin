@@ -35,7 +35,9 @@ if sys.argv[1:4] != ["post", "catch", "-"]:        # the live client reads the b
     sys.exit(1)
 with open(out, "a") as f:
     f.write(sys.stdin.read() + "\\n=====\\n")
-sys.exit(1 if os.path.exists(out + ".fail") else 0)
+if os.path.exists(out + ".fail"):                                        # the live client prints the server's status (0: not reached) and exits 1
+    print("stackshot: catch not recorded [%s] why" % (open(out + ".fail").read() or "0"), file=sys.stderr)
+    sys.exit(1)
 '''
 
 
@@ -173,9 +175,9 @@ class Base(unittest.TestCase):
         p = self.out + ".args"
         return S.read(p).splitlines() if os.path.exists(p) else []
 
-    def fail_posts(self, on=True):
+    def fail_posts(self, on=True, status="0"):
         if on:
-            self.write(self.out + ".fail", "")
+            self.write(self.out + ".fail", status)
         elif os.path.exists(self.out + ".fail"):
             os.unlink(self.out + ".fail")
 
@@ -595,6 +597,29 @@ class Retry(Base):
         self.turn(human("again"), last="ok")
         self.assertEqual(len(self.posted()), 2)                                     # delivered once after the failure, never twice
 
+    def test_a_catch_the_server_refuses_for_good_is_dropped_and_logged(self):
+        for n, status in enumerate(("400", "403")):
+            with self.subTest(status=status):
+                self.fail_posts(status=status)
+                self.turn(peer(), name="acme-lane" if n else PANE)
+                self.assertEqual(self.pending(), [])
+                self.assertEqual(len(self.posted()), n + 1)                        # tried once
+                self.assertEqual(self.outcomes()[-1], "refused")
+
+    def test_a_catch_is_kept_when_the_server_cannot_be_reached_or_errs(self):
+        self.fail_posts()
+        self.turn(peer())
+        for status in ("0", "401", "404", "429", "500", "503"):
+            with self.subTest(status=status):
+                self.fail_posts(status=status)
+                [row] = self.pending()
+                row["next_at"] = 0
+                self.write(os.path.join(self.dir, "pending.jsonl"), json.dumps(row) + "\n")
+                self.turn(human("x"), last="ok")
+                [kept] = self.pending()
+                self.assertEqual(kept["id"], row["id"])
+                self.assertEqual(self.outcomes()[-1], "send-failed")
+
     def test_a_pending_post_is_not_retried_before_its_back_off(self):
         self.fail_posts()
         self.turn(peer())
@@ -710,6 +735,14 @@ class Replay(Base):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(len(self.calls()), 3)
         self.assertIn("stopped after repeated failures", r.stdout)
+
+    def test_refused_lines_do_not_stop_a_replay(self):
+        self.fail_posts(status="403")
+        p = self.log_file(*[self.line(f"2026-01-02T10:{m:02d}:00Z") for m in range(5)])
+        r = self.replay(p)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(self.calls()), 5)
+        self.assertIn("5 refused", r.stdout)
 
     def test_a_missing_file_exits_1(self):
         r = self.replay(os.path.join(self.home, "none.jsonl"))
