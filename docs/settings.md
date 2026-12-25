@@ -62,7 +62,7 @@ Seams that already existed and stay as they were: `GH_REPO`; `BUILD_STOPS_NAME`,
 `GBRAIN_DB`, `PSQL_BIN`, `GBRAIN_REDIRECT_BUDGET`; `XDG_CONFIG_HOME`, `XDG_STATE_HOME`. The hooks keep their logs under
 `$XDG_STATE_HOME` (default `~/.local/state`): `build-stops/firings.jsonl`, `front-watch-gate/firings.jsonl`, and the stamps in
 `stackshot/prompts/`. `no-ask-watch` keeps its own folder, `no-ask-watch/` (`firings.jsonl`, the log of every catch, one JSON line each: `t` in UTC, `pane`,
-`kind`, `sender`, `outcome`; `pending.jsonl`, the posts that failed and wait to be retried; `state.json`, the hourly fold). `python3 hooks/no-ask-watch.py --replay [file]`
+`kind`, `sender`, `outcome`; `pending.jsonl`, the posts that failed and wait to be retried (a catch the server refuses is dropped and logged `refused`); `state.json`, the hourly fold). `python3 hooks/no-ask-watch.py --replay [file]`
 posts the `sent` and `folded` lines of that log (or of another file) to stackshot again; stackshot ignores a record it already has, so it is safe to run twice.
 `post-tool-note` keeps `post-tool-note/anchored.txt` (folder mode 0700, file 0600): one hash per (session, URL) it anchored, so a URL is anchored once per session; a line in it that is not a hash is dropped.
 `POST_TOOL_NOTE_CALL_TIMEOUT_S` sets how long `post-tool-note` waits for each of its two calls to stackshot's client (default `3.5` seconds, at least `0.1`; an empty or non-numeric value means the default). The whole attempt has a budget of 7.5 seconds and a backstop alarm at 9 seconds, whatever this says; it is meant for tests.

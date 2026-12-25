@@ -28,17 +28,20 @@ _config.stackshot_module_path("client") (the stackshot checkout, STACKSHOT_DIR):
 Every catch is posted, a repeat within the hour (outcome `folded`) included: the server dedupes on `id`. With no stackshot checkout
 the hook says so on stderr (one line per catch, as each firing is its own process) and keeps the local log only; `--replay` posts the log later.
 The hook queues the body in pending.jsonl and starts a detached `--flush` of its own, which posts it and removes it on success; a
-failed post stays in pending.jsonl (back-off 5 minutes) and the next firing of any front pane retries it. Nothing is dropped.
+post that did not get through (server not reached, a server error, a token it does not take) stays in pending.jsonl (back-off 5 minutes) and the
+next firing of any front pane retries it. A catch the server refuses for good (the client prints [400] or [403]) is dropped and logged
+`refused`: the same body would be refused again. Its `sent` or `folded` line stays in the log, so `--replay` can still post it.
 
 `--replay [file]` re-posts the `sent` and `folded` lines of a log file (default: the firings.jsonl below). The lines carry no sign-off
 text, so `first` is empty. The server dedupes on `id`, so a replay is idempotent. A line within 5 seconds of the last posted line of
-the same pane, sender and kind is skipped as a duplicate firing. Prints one summary line; exit 1 when a post failed.
+the same pane, sender and kind is skipped as a duplicate firing. Prints one summary line; exit 1 when a post failed or was refused (a
+refusal does not count toward stopping the replay).
 
 Dedupe state: key = pane + sender (a task notification's sender is "task-notification"). A repeat within an hour is logged `folded`,
 not `sent`. State: ${XDG_STATE_HOME:-~/.local/state}/no-ask-watch/state.json, written atomically (temp file in the same folder,
 os.replace) under flock. Keys older than a day are pruned.
 
-Log: one JSON line a firing in firings.jsonl beside it: t (UTC), pane, kind, sender, outcome: sent | folded | send-failed |
+Log: one JSON line a firing in firings.jsonl beside it: t (UTC), pane, kind, sender, outcome: sent | folded | send-failed | refused |
 pass-human | pass-no-trigger | pass-question | pass-error. Only a reply that carries a no-ask phrase is logged.
 
 Stdlib only. Alarm at 8 s (the hook's own limit is 10 s). Env (tests and the probe only): BUILD_STOPS_NAME, BUILD_STOPS_ROLES
@@ -83,6 +86,7 @@ POST_TIMEOUT_S = 150
 REPLAY_POST_TIMEOUT_S = 30
 REPLAY_GIVE_UP = 3                       # consecutive failed posts after which a replay stops
 REPLAY_DUP_S = 5
+REFUSED = re.compile(rb"catch not recorded \[(?:400|403)\]")     # client.py's line for a refusal that the same body would get again
 TOKEN = re.compile(r"[A-Za-z0-9_\-]{32,}")
 COMPACT_TEXT = ("This session is being continued", "<tools-used-before-summary>", "<artifact-content-authored-by-others/>")
 T_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -314,17 +318,20 @@ def client_path():
 
 
 def post(client, body, timeout):
-    """One `client.py post catch -` (the `-` makes the client read the body from stdin); True when it exited 0."""
+    """One `client.py post catch -` (the `-` makes the client read the body from stdin) -> "ok" when it exited 0, "refused" when the server
+    refused the catch for good, else "failed" (worth another try)."""
     try:
         p = subprocess.run([sys.executable, client, "post", "catch", "-"], input=json.dumps(body, ensure_ascii=False).encode("utf-8"),
                            capture_output=True, timeout=timeout)
-        return p.returncode == 0
+        if p.returncode == 0:
+            return "ok"
+        return "refused" if REFUSED.search(p.stderr) else "failed"
     except Exception:
-        return False
+        return "failed"
 
 
 def flush():
-    """Post what pending.jsonl holds and is due; a posted row is removed, a failed one stays with its back-off. One flusher at a time."""
+    """Post what pending.jsonl holds and is due; a posted or refused row is removed, a failed one stays with its back-off. One flusher at a time."""
     client = client_path()
     if not client:
         return
@@ -340,11 +347,13 @@ def flush():
             body = r.get("body")
             if not isinstance(body, dict) or float(r.get("next_at") or 0) > now:
                 continue
-            if post(client, body, POST_TIMEOUT_S):
-                done.add(r.get("id"))
-            else:
+            result = post(client, body, POST_TIMEOUT_S)
+            if result == "failed":
                 failed[r.get("id")] = now + RETRY_S
-                log(body.get("pane", ""), body.get("kind", ""), body.get("sender", ""), "send-failed")
+            else:
+                done.add(r.get("id"))
+            if result != "ok":
+                log(body.get("pane", ""), body.get("kind", ""), body.get("sender", ""), "refused" if result == "refused" else "send-failed")
         with Lock("state.lock"):
             keep = []
             for r in read_pending():          # re-read: a firing may have queued more meanwhile
@@ -378,7 +387,7 @@ def replay(path):
         sys.stderr.write(f"{HOOK}: cannot read {path}: {e.strerror}\n")
         return 1
     last_posted = {}                       # (pane, sender, kind) -> epoch of the last line taken
-    taken = posted = dup = failed = streak = 0
+    taken = posted = dup = refused = failed = streak = 0
     for ln in lines:
         try:
             d = json.loads(ln)
@@ -394,17 +403,21 @@ def replay(path):
             continue
         last_posted[key] = ts
         taken += 1
-        if post(client, body_of(t, pane, kind, sender, outcome, ""), REPLAY_POST_TIMEOUT_S):
+        result = post(client, body_of(t, pane, kind, sender, outcome, ""), REPLAY_POST_TIMEOUT_S)
+        if result == "ok":
             posted += 1
+            streak = 0
+        elif result == "refused":
+            refused += 1
             streak = 0
         else:
             failed += 1
             streak += 1
             if streak >= REPLAY_GIVE_UP:
                 break
-    print(f"{HOOK}: replay of {path}: {posted} posted, {dup} skipped as duplicates, {failed} failed"
+    print(f"{HOOK}: replay of {path}: {posted} posted, {dup} skipped as duplicates, {refused} refused, {failed} failed"
           + (" (stopped after repeated failures)" if streak >= REPLAY_GIVE_UP else ""))
-    return 1 if failed else 0
+    return 1 if failed or refused else 0
 
 
 # --- the hook ----------------------------------------------------------------------------------------------------------
