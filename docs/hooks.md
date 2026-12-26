@@ -6,7 +6,7 @@ lookup), so they ship together and install with one command.
 
 | Piece | What it does |
 |---|---|
-| `board-repo-guard` | Refuses a direct write to the board's GitHub repo (by `gh` or the GitHub connector, also through a portal's Code Mode; with `[github] issues_repo_id` set, also `gh api` on `repositories/<id>/…`); sessions write the board only through stackshot's tools. |
+| `board-repo-guard` | Refuses a direct write to the board's GitHub repo (by `gh` or the GitHub connector, also through a portal's Code Mode; with `[github] issues_repo_id` set, also `gh api` on `repositories/<id>/…`); sessions write the board only through stackshot's tools. A `gh` command is read as bash runs it, also after a comment line and inside `if`, a loop, `{ }` or `$(…)`; one that cannot be read in 5 seconds is refused. |
 | `claude-project-page.sh` | The project-page gate's entry (`keeper`, `nag`, `touch`, `check`): forwards to stackshot's `pages.py`. |
 | `build-stops` | A front agent hands build work to its project's builder: a code edit in a guarded repository is refused, a commit, push or merge there gets a warning, and a merge outside the release script tells the maintainer. |
 | `handoff-item-note` | A note (never a block) when a front agent messages its project's builder with no item reference in the text: file the item first and hand it over by id, with the user-visible result and what done means. Covers `SendMessage` and stackshot's message tool, direct or in a portal script; a message marked `fyi` is skipped. |
