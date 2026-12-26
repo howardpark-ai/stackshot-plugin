@@ -14,7 +14,9 @@ step with the issues. A `gh issue comment` typed in a pane does neither. This ho
 when the command aims at the board repo: by `-R`/`--repo`, by a github.com URL in its arguments, by `GH_REPO` (in the command or the
 environment), or, with none of these, by a working directory inside a clone whose remote is the board repo (a `cd` earlier in the same
 command counts). `bash -c`/`sh -c`, `eval`, `ssh host '...'` (explicit targets only: the remote directory is unknown), and the
-wrappers sudo/env/xargs/timeout/nohup/time/command/exec/nice/stdbuf are looked into.
+wrappers sudo/env/xargs/timeout/nohup/time/command/exec/nice/stdbuf are looked into, and so are `$(…)`, backticks, `if`, `{ }`,
+loops and what stands after a comment line. shell_reader.py reads the command as bash does, and every way it could run where it cannot
+tell; segments() is a plainer word split, read as well.
 Reads stay open: `gh issue view|list|status`, `gh api` GET (an explicit `-X GET` too), `gh api graphql` queries, `gh search`.
 
 The repo is never typed here: it is `[github] issues_repo` of stackshot's config, the file found as stackshot's config.py finds it
@@ -34,7 +36,8 @@ Bash tool, so no Claude hook ever sees it.
 
 Cheap for unrelated Bash: the command is checked for a `gh` word before anything is imported or read; the config is read and a
 `git remote -v` run only for a gh write. A refusal is a JSON permissionDecision "deny" on stdout with exit 0. Any error or unreadable
-input: silent exit 0 (fails open). Env: STACKSHOT_CONFIG / BOARD_MCP_CONFIG, STACKSHOT_DIR, GH_REPO.
+input: silent exit 0 (fails open). A command with a `gh` word, or a connector call that names GitHub, that cannot be read in 5 seconds
+is refused, because a hook that times out lets the call run. Env: STACKSHOT_CONFIG / BOARD_MCP_CONFIG, STACKSHOT_DIR, GH_REPO.
 
 The GitHub connector (matcher `mcp__.*`, the second route). GitHub's MCP server writes the repo as directly as gh does, and the Bash
 path never sees it. A write of it whose owner/repo is the board repo (case-insensitive; every `<x>owner`/`<x>repo` pair of the
@@ -70,13 +73,13 @@ without a stackshot checkout one line on stderr says so. Fast path: an MCP call 
 `codemode` script passes before anything is read. If another hook allows the same call, the CLI keeps the strictest hook answer
 (deny > ask > allow), so this refusal stands.
 """
-import json, os, re, sys
+import json, os, re, sys, types
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # _config, and shell_reader where a command is read
 import _config  # noqa: E402
 
 TAG = "(board-repo-guard.py)"
-GH_WORD = re.compile(r"(?:^|[\s;&|(`'\"/\\])gh(?:\.exe)?(?=[\s'\"]|$)")
+GH_WORD = re.compile(r"(?:^|[\s;&|(`'\"/\\=+-])gh(?:\.exe)?(?=[\s'\"}]|$)")            # `${GH:-gh} issue` too
 
 ISSUE_WRITES = {"create", "new", "edit", "comment", "close", "reopen", "delete", "transfer", "lock", "unlock", "pin", "unpin",
                 "develop"}
@@ -95,8 +98,6 @@ ITEM_VALUE_FLAGS = {"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "
                     "--add-label", "--remove-label", "--add-assignee", "--remove-assignee", "--add-project",
                     "--remove-project", "--add-reviewer", "--remove-reviewer", "--duplicate-of", "--subject",
                     "--match-head-commit", "--author-email", "--issue-repo"}
-SSH_VALUE_FLAGS = {"-i", "-p", "-o", "-l", "-J", "-F", "-b", "-c", "-D", "-E", "-e", "-L", "-m", "-O", "-Q", "-R", "-S", "-W",
-                   "-w", "-B"}
 GH_URL = re.compile(r"github\.com[:/]+(?:repos/)?([\w.-]+)/([\w.-]+)", re.I)
 ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 
@@ -381,68 +382,39 @@ def check_gh(args, cwd, gh_repo, repo, rid=""):
 # ---------------------------------------------------------------- the whole command
 
 def scan(cmd, cwd, repo, env_gh_repo, depth=0, rid=""):
+    """The short form of the first command in `cmd` that writes the board repo, else ""."""
+    import shell_reader
     if depth > 3:
-        return ""
-    gh_repo = env_gh_repo
-    for seg in segments(cmd):
-        words = list(seg)
-        local_repo = gh_repo
-        while words and ASSIGN.match(words[0]):
-            k, v = ASSIGN.match(words[0]).groups()
-            if k == "GH_REPO":
-                local_repo = v
-            words.pop(0)
-        if not words:
-            gh_repo = local_repo                    # a bare assignment holds for the rest of the command
-            continue
-        head = base(words[0])
-        if head in ("cd", "pushd"):
-            cwd = cd_target(cwd, words[1] if len(words) > 1 else "")
-            continue
-        if head == "export":
-            for w in words[1:]:
-                m = ASSIGN.match(w)
-                if m and m.group(1) == "GH_REPO":
-                    gh_repo = m.group(2)
-            continue
-        if head in SHELLS:
-            for i, w in enumerate(words[1:], 1):
-                if re.match(r"^-[a-zA-Z]*c[a-zA-Z]*$", w) and i + 1 < len(words):
-                    hit = scan(words[i + 1], cwd, repo, local_repo, depth + 1, rid)
-                    if hit:
-                        return hit
-                    break
-            continue
-        if head == "eval":
-            hit = scan(" ".join(words[1:]), cwd, repo, local_repo, depth + 1, rid)
-            if hit:
-                return hit
-            continue
-        if head == "ssh":
-            i = 1
-            while i < len(words) and words[i].startswith("-"):
-                i += 2 if words[i] in SSH_VALUE_FLAGS else 1
-            if i + 1 < len(words):
-                hit = scan(" ".join(words[i + 1:]), None, repo, None, depth + 1, rid)
-                if hit:
-                    return hit
-            continue
-        if head in WRAPPERS:
-            rest = words[1:]
-            idx = next((j for j, w in enumerate(rest) if base(w) == "gh"), None)
-            if idx is None:
-                continue
-            for w in rest[:idx]:
-                m = ASSIGN.match(w)
-                if m and m.group(1) == "GH_REPO":
-                    local_repo = m.group(2)
-            words = rest[idx:]
-            head = "gh"
-        if head == "gh":
-            hit = check_gh(words[1:], cwd, local_repo, repo, rid)
-            if hit:
-                return hit
+        return shell_reader.UNREAD if GH_WORD.search(cmd) else ""
+    g = types.SimpleNamespace(**globals())
+    for events in shell_reader.readings([("seg", words, []) for words in segments(cmd)], g, cmd):
+        at = shell_reader.Places((cwd, env_gh_repo))                 # the directory and GH_REPO, which pick gh's repo when the command does not
+        for ev in events:
+            words = (at.command(ev) or ((),))[0]
+            given, rest = shell_reader.assigned(g, words)
+            head = base(rest[0]) if rest else "export"               # a bare assignment holds for the rest of the command
+            if head in ("cd", "pushd"):
+                at.move(lambda s: (cd_target(s[0], rest[1] if len(rest) > 1 else ""), s[1]), hold=True)
+            elif head == "export":
+                for k, v in [m.groups() for m in map(ASSIGN.match, rest[1:]) if m] if rest else given:
+                    if k == "GH_REPO":
+                        at.move(lambda s: (s[0], v), hold=True)
+            else:
+                for given, run in shell_reader.runs(g, words, {"gh"}):
+                    for where, named_repo in at.now:
+                        hit = check_command(g, run, where, dict(given).get("GH_REPO", named_repo), repo, depth, rid)
+                        if hit:
+                            return hit
     return ""
+
+
+def check_command(g, words, cwd, gh_repo, repo, depth, rid):
+    import shell_reader
+    for text, remote in shell_reader.inner(g, words):
+        hit = scan(text, None if remote else cwd, repo, None if remote else gh_repo, depth + 1, rid)
+        if hit:
+            return hit
+    return check_gh(words[1:], cwd, gh_repo, repo, rid) if base(words[0]) == "gh" else ""
 
 
 # ---------------------------------------------------------------- the GitHub connector, direct or through the portal
@@ -620,11 +592,16 @@ def main():
         if not mcp_worth_reading(inp):
             return 0                                # the fast path: no repo named, no script, nothing read
         repos = board_repos()
-        for repo in repos:                          # the repo, then each pre-move name, each checked like the repo
-            hit, why = check_mcp(tool, inp, ev.get("mcp_server"), repo)
-            if hit:
-                return deny(REFUSAL_MCP.format(what=hit, repo=named(repos, repo), why=why))
-        return 0
+        import shell_reader
+
+        def read_call():                            # the repo, then each pre-move name, each checked like the repo
+            hits = ((repo, *check_mcp(tool, inp, ev.get("mcp_server"), repo)) for repo in repos)
+            return next((h for h in hits if h[1]), ("", "", ""))
+
+        repo, hit, why = shell_reader.bounded(read_call, ("", shell_reader.UNREAD, ""))
+        if hit == shell_reader.UNREAD:
+            return deny(shell_reader.unread_reason("GitHub", TAG)) if "github" in json.dumps([tool, inp]).lower() else 0
+        return deny(REFUSAL_MCP.format(what=hit, repo=named(repos, repo), why=why)) if hit else 0
     if tool != "Bash":
         return 0
     cmd = str((ev.get("tool_input") or {}).get("command") or "")
@@ -632,11 +609,17 @@ def main():
         return 0                                    # the fast path: no gh in the command, nothing read
     repos, rid = board_config()
     cwd = str(ev.get("cwd") or "") or os.getcwd()
-    for i, repo in enumerate(repos):                # the id is the repo's own: checked once, with its configured name
-        hit = scan(cmd, cwd, repo, os.environ.get("GH_REPO") or None, rid=rid if i == 0 else "")
-        if hit:
-            return deny(REFUSAL.format(what=hit, repo=named(repos, repo)))
-    return 0
+    import shell_reader
+
+    def read():                                     # the id is the repo's own: checked once, with its configured name
+        hits = ((repo, scan(cmd, cwd, repo, os.environ.get("GH_REPO") or None, rid=rid if i == 0 else ""))
+                for i, repo in enumerate(repos))
+        return next((h for h in hits if h[1]), ("", ""))
+
+    repo, hit = shell_reader.bounded(read, ("", shell_reader.UNREAD))
+    if hit == shell_reader.UNREAD:
+        return deny(shell_reader.unread_reason("gh", TAG))
+    return deny(REFUSAL.format(what=hit, repo=named(repos, repo))) if hit else 0
 
 
 if __name__ == "__main__":
