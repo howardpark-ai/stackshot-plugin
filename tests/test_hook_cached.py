@@ -1,5 +1,6 @@
-"""hooks.json runs build-stops and post-tool-note from cached bytecode (hooks/cached.py). A run through it must give the output
-and exit code of a direct run, keep its bytecode in the user's cache folder, and still work when that folder cannot be written."""
+"""hooks.json runs post-tool-note from cached bytecode (hooks/cached.py) and build-stops, which refuses, from source. A run through
+cached.py must give the output and exit code of a direct run, keep its bytecode in the user's cache folder, and still work when that
+folder cannot be written."""
 import json
 import os
 import shutil
@@ -29,35 +30,49 @@ class Cached(unittest.TestCase):
         self.env = {"HOME": self.home, "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
                     "CLAUDE_PLUGIN_ROOT": self.root}
 
-    def test_every_run_of_the_two_scripts_is_cached(self):
-        for script in ("build-stops.py", "post-tool-note.py"):
-            found = commands(script)
-            self.assertTrue(found)
-            for command in found:
-                self.assertIn("/hooks/cached.py", command)
+    def run_note(self, **kw):
+        [command] = [c for c in commands("post-tool-note.py") if c.startswith("python3")]   # the mcp handler: no shell test before it
+        return subprocess.run(["sh", "-c", command],
+                              input=b"{}", capture_output=True, env=dict(self.env, **kw.pop("env", {})), timeout=30, **kw)
+
+    def pycs(self, folder, name="post-tool-note."):
+        return [f for f in files(folder) if os.path.basename(f).startswith(name) and f.endswith(".pyc")]
+
+    def test_a_note_hook_is_cached_and_a_refusing_hook_never_is(self):
+        found = commands("post-tool-note.py")
+        self.assertTrue(found)
+        for command in found:
+            self.assertIn("/hooks/cached.py", command)
+        found = commands("build-stops.py")
+        self.assertTrue(found)
+        for command in found:
+            self.assertEqual(command, 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/build-stops.py"')
 
     def test_bytecode_goes_to_the_cache_folder_and_is_reused(self):
-        command = commands("build-stops.py")[0]
         for extra, cache in (({}, os.path.join(self.home, ".cache")),
                              ({"XDG_CACHE_HOME": os.path.join(self.home, "xdg")}, os.path.join(self.home, "xdg"))):
             for _ in range(2):
-                p = subprocess.run(["sh", "-c", command], input=b"{}", capture_output=True, env=dict(self.env, **extra), timeout=30)
+                p = self.run_note(env=extra)
                 self.assertEqual(p.returncode, 0, p.stderr)
-            made = [f for f in files(os.path.join(cache, "stackshot-plugin", "pycache")) if os.path.basename(f).startswith("build-stops.")]
-            self.assertEqual(len(made), 1, cache)
-        self.assertEqual([f for f in files(self.root) if os.path.basename(f).startswith(("build-stops.", "cached.", "post-tool-note."))
-                          and f.endswith(".pyc")], [])
+            self.assertEqual(len(self.pycs(os.path.join(cache, "stackshot-plugin", "pycache"))), 1, cache)
+        self.assertEqual(self.pycs(self.root), [])
 
-    def test_a_damaged_cache_file_does_not_stop_the_script(self):
-        command = commands("build-stops.py")[0]
-        run = lambda: subprocess.run(["sh", "-c", command], input=b"{}", capture_output=True, env=self.env, timeout=30)  # noqa: E731
-        first = run()
-        [made] = [f for f in files(os.path.join(self.home, ".cache")) if os.path.basename(f).startswith("build-stops.")]
+    def test_a_relative_cache_folder_is_ignored(self):
+        cwd = os.path.join(self.home, "work")
+        os.makedirs(cwd)
+        p = self.run_note(env={"XDG_CACHE_HOME": "cache"}, cwd=cwd)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(files(cwd), [])
+        self.assertEqual(len(self.pycs(os.path.join(self.home, ".cache"))), 1)
+
+    def test_an_unreadable_cache_file_does_not_stop_the_script(self):
+        first = self.run_note()
+        [made] = self.pycs(os.path.join(self.home, ".cache"))
         with open(made, "rb") as f:
             head = f.read(16)
         with open(made, "wb") as f:
             f.write(head + b"damaged")
-        again = run()
+        again = self.run_note()
         self.assertEqual((again.returncode, again.stdout, again.stderr), (first.returncode, first.stdout, first.stderr))
 
     def test_only_the_script_is_redirected(self):
@@ -72,8 +87,7 @@ class Cached(unittest.TestCase):
         blocker = os.path.join(self.home, "file")
         with open(blocker, "w") as f:
             f.write("")
-        p = subprocess.run(["sh", "-c", commands("build-stops.py")[0]], input=b"{}", capture_output=True,
-                           env=dict(self.env, XDG_CACHE_HOME=blocker), timeout=30)
+        p = self.run_note(env={"XDG_CACHE_HOME": blocker})
         self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_the_front_agent_refusal_is_the_same_through_the_command(self):
@@ -89,7 +103,7 @@ class Cached(unittest.TestCase):
         event = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Edit", "cwd": self.home,
                             "tool_input": {"file_path": os.path.join(repo, "a.py")}}).encode()
         command = commands("build-stops.py")[0]
-        for _ in range(2):   # compiling, then from the cache
+        for _ in range(2):
             p = subprocess.run(["sh", "-c", command], input=event, capture_output=True, env=env, timeout=30)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(S.decision(p.stdout.decode()), "deny")

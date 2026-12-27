@@ -166,6 +166,24 @@ class Prefilter(unittest.TestCase):
                 self.ran(bash_handler(script), payload("git log", big), sh)
                 self.assertLess(time.monotonic() - t, 5, (sh, script))   # the hooks have 10 s in all
 
+    def test_a_payload_over_the_size_limit_goes_to_the_script_untested(self):
+        command = bash_handler("claude-project-page.sh")
+        for sh in SHELLS:
+            self.assertEqual(self.ran(command, payload("ls", "x" * 40_000), sh), 1)
+            self.assertEqual(self.ran(command, payload("ls", "x" * 20_000), sh), 0)
+
+    @unittest.skipUnless(shutil.which("dash"), "dash is not installed")
+    def test_repeated_near_matches_are_decided_quickly_under_dash(self):
+        # A pattern with two stars in a row of words is quadratic: every start of the first word scans on for the second.
+        for unit in ("git ", "gh ", "g", "deploy ", "release ", ".sh ", "tmux ", "github.co"):
+            for size in (31_000, 1_000_000):
+                text = (unit * size)[:size]
+                for data in (payload(text), payload("ls", text)):
+                    for script in ("post-tool-note.py", "claude-project-page.sh"):
+                        t = time.monotonic()
+                        self.ran(bash_handler(script), data, "dash")
+                        self.assertLess(time.monotonic() - t, 5, (unit, size, script))   # the hooks have 10 s in all
+
 
 if __name__ == "__main__":
     unittest.main()
