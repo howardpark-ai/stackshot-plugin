@@ -82,18 +82,15 @@
       {
         "matcher": "Bash",
         "hooks": [
-          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-project-page.sh\" touch", "if": "Bash(*git*commit*)", "timeout": 10},
-          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-project-page.sh\" touch", "if": "Bash(*git*push*)", "timeout": 10},
-          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-project-page.sh\" touch", "if": "Bash(*gh*pr*)", "timeout": 10},
-          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-project-page.sh\" touch", "if": "Bash(*deploy*.sh*)", "timeout": 10},
-          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-project-page.sh\" touch", "if": "Bash(*release*.sh*)", "timeout": 10},
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/build-stops.py\"", "if": "Bash(*merge*)", "timeout": 10}
+          {"type": "command", "command": "p=$(cat); if [ ${#p} -le 32768 ]; then case \"$p\" in *'\"tool_input\"'*'\"tool_response\"'*) case \"${p%%'\"tool_response\"'*}\" in *git*commit*|*git*push*|*gh*pr*|*deploy*.sh*|*release*.sh*) ;; *) exit 0 ;; esac ;; esac; fi; printf %s \"$p\" | bash \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-project-page.sh\" touch", "timeout": 10},
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/build-stops.py\"", "if": "Bash(*merge*)", "timeout": 10},
+          {"type": "command", "command": "p=$(cat); case \"$p\" in *github.com*) ;; *tmux*) case \"$p\" in *capture*) ;; *) exit 0 ;; esac ;; *) exit 0 ;; esac; printf %s \"$p\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/cached.py\" \"${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-note.py\"", "timeout": 10}
         ]
       },
       {
-        "matcher": "Bash|mcp__.*",
+        "matcher": "mcp__.*",
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-note.py\"", "timeout": 10}
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/cached.py\" \"${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-note.py\"", "timeout": 10}
         ]
       }
     ],

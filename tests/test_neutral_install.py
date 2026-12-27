@@ -517,13 +517,13 @@ class Layout(unittest.TestCase):
             for g in groups:
                 for h in g["hooks"]:
                     self.assertIn("${CLAUDE_PLUGIN_ROOT}", h["command"])
-                    rel = h["command"].split("${CLAUDE_PLUGIN_ROOT}/")[1].split('"')[0]
-                    self.assertTrue(os.path.isfile(os.path.join(root, rel)), rel)
-                    seen.add(os.path.basename(rel))
+                    for rel in (part.split('"')[0] for part in h["command"].split("${CLAUDE_PLUGIN_ROOT}/")[1:]):
+                        self.assertTrue(os.path.isfile(os.path.join(root, rel)), rel)
+                        seen.add(os.path.basename(rel))
         wanted = {"board-repo-guard.py", "build-stops.py", "front-watch-gate.py", "claude-project-page.sh", "prompt-stamp.py",
                   "post-tool-note.py", "wait-loop-guard.py", "recurring-job-note.py",
                   "gbrain-redirect-guard.py", "subagent-model-gate.py", "handoff-item-note.py",
-                  "no-ask-watch.py"}
+                  "no-ask-watch.py", "cached.py"}
         self.assertEqual(seen, wanted)
         for a in ("executor", "deep-engineer", "sweeper"):
             text = S.read(os.path.join(root, "agents", a + ".md"))
