@@ -25,11 +25,16 @@ even list it as a task. This hook refuses, before the command runs:
      `<(…)`, which runs the full time too. `timeout N grep -m1 'pat' <(timeout N journalctl … -f)` and `command grep` pass,
      as does a `grep` inside `bash -c`, which has no such function. The same comment bypasses this rule.
 
+  4. SPINNING `tail --pid`. Where `gnutail` is on PATH, `tail` is uutils: `tail --pid=N -f /dev/null` spins on a CPU instead of
+     sleeping (measured with uutils coreutils 0.10.0). `tail` (by name or path) with `--pid` is refused and the reason gives the
+     `gnutail` form. Without `gnutail`, `tail` is GNU's and passes. The same comment bypasses this rule.
+
 When unsure it allows: a false refusal stalls an unattended agent. Bad or unreadable input exits 0 silently (fails open). It
 never answers `ask`; a refusal is a `deny` whose reason names the fix. Stdlib only."""
 import json
 import os
 import re
+import shutil
 import sys
 
 BYPASS = re.compile(r"#\s*wait-loop-guard:\s*ok\b")
@@ -41,7 +46,7 @@ TRAILER = ("A background Bash is not always listed by TaskStop and then blocks a
 SELF_FIX = ("Fix: bracket one character of the pattern so it no longer matches its own text "
             "(`pgrep -f '[b]ash tests/run.sh'`), or better wait on a PID and never search by name: "
             "`while kill -0 \"$pid\" 2>/dev/null; do sleep 2; done` inside `timeout 600 bash -c '…'`, "
-            "`tail --pid=$pid -f /dev/null`, or start the work itself with run_in_background true and wait for its "
+            "`{tail} --pid=$pid -f /dev/null`, or start the work itself with run_in_background true and wait for its "
             "completion notice.")
 
 LOOP_FIX = ("Fix: wrap the wait in a timeout (`timeout 600 bash -c 'until …; do sleep 5; done'`) or give the loop a deadline "
@@ -53,6 +58,15 @@ FOLLOW_FIX = ("Fix: let the reader end the watch, not a pipeline: `timeout N gre
               "`<(timeout N tail -f …)`). Bash does not wait for a process substitution, and the `timeout N` before `grep` runs the "
               "real binary, not the shell's `grep` function (as `command grep` does); a plain `grep -m1 'pat' < <(…)` still runs the full "
               "time. If this follow is meant to run on, add the comment `# wait-loop-guard: ok` to the command.")
+
+TAIL_PID_FIX = ("Fix: run the same command with `gnutail` (GNU tail) in place of `tail`. If `tail` is meant here, add the comment "
+                "`# wait-loop-guard: ok` to the command.")
+
+
+def pid_tail():
+    """The tail whose `--pid` wait sleeps on this machine: `gnutail` where it is installed (there `tail` is uutils, which spins)."""
+    return "gnutail" if shutil.which("gnutail") else "tail"
+
 
 # ------------------------------------------------------------------ tokenizer
 
@@ -529,6 +543,16 @@ def follows(name, args):
     return False
 
 
+def waits_on_pid(args):
+    """Does this `tail` have `--pid`?"""
+    for a in args:
+        if a.val == "--":
+            return False
+        if a.val == "--pid" or a.val.startswith("--pid="):
+            return True
+    return False
+
+
 def stops_at_first(name, args):
     """Does this `grep`/`head` exit at its first match or line (-m1, -q; -n1)?"""
     words = [a.val for a in args]
@@ -698,6 +722,9 @@ class Analyzer:
         name = os.path.basename(rest[0].val)
         if rest[0].expands or ASSIGN.match(rest[0].val):
             return
+        if name == "tail" and pid_tail() == "gnutail" and waits_on_pid(rest[1:]):
+            if not (self.any_loop or self.bypass):
+                self.add("tailpid", re.sub(r"\s+", " ", "gnutail" + text[rest[0].end:rest[-1].end])[:140])
         if name in ("sleep", "usleep"):
             for f in frames:
                 if f.kind in ("while", "until") or (self.any_loop and f.kind == "for"):
@@ -824,7 +851,8 @@ def deny(reason):
 def reason_for(findings):
     loops = any(k in ("self", "loop") for k, _ in findings)
     parts = ["wait-loop-guard: this command can start a wait that never ends." if loops else
-             "wait-loop-guard: this watch does not end at its match."]
+             "wait-loop-guard: this watch does not end at its match." if any(k in ("follow", "procsub") for k, _ in findings) else
+             "wait-loop-guard: this wait spins on a CPU."]
     for kind, detail in findings:
         if kind == "follow":
             parts.append(f"A follow (`{detail}`) is piped into a reader that stops at the first match, but a pipeline waits for "
@@ -832,6 +860,8 @@ def reason_for(findings):
         elif kind == "procsub":
             parts.append(f"The shell's `grep` function reads a follow (`{detail}`) through a process substitution: it does not "
                          "end at the match, so the follow runs until its timeout, or for ever.")
+        elif kind == "tailpid":
+            parts.append(f"`tail` on this machine is not GNU tail, and its `--pid` wait spins instead of sleeping. Run `{detail}`.")
         elif kind == "self":
             what, shown, full = detail
             if what == "pkill":
@@ -846,11 +876,13 @@ def reason_for(findings):
         else:
             parts.append(f"Unbounded wait loop with no timeout, deadline or counter: `{detail}`")
     if any(k == "self" for k, _ in findings):
-        parts.append(SELF_FIX)
+        parts.append(SELF_FIX.format(tail=pid_tail()))
     if any(k == "loop" for k, _ in findings):
         parts.append(LOOP_FIX)
     if any(k in ("follow", "procsub") for k, _ in findings):
         parts.append(FOLLOW_FIX)
+    if any(k == "tailpid" for k, _ in findings):
+        parts.append(TAIL_PID_FIX)
     if loops:
         parts.append(TRAILER)
     return " ".join(parts)
