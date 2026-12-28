@@ -21,6 +21,11 @@ lookup), so they ship together and install with one command.
 | `spawn` skill | Spawns a named tmux + Claude Code session through `sala spawn`. |
 | agents `executor`, `deep-engineer`, `sweeper` | The helper subagents the gates and the briefs refer to ([below](#the-helper-agents)). |
 
+The `PreToolUse` guards that can refuse are registered with a 60 s limit, since a hook that runs past its limit lets the call through.
+In front of `board-repo-guard`, `wait-loop-guard` and `front-watch-gate` a shell test starts the guard only
+when the call's text holds a word the guard looks for, and always when the event is over 32 KB or holds a `\u` escape; `build-stops`
+is not started where there is no roles file. A guard that learns to look for a new word needs that word in its test in `hooks.json`.
+
 ## The helper agents
 
 All three start small: without CLAUDE.md files and without tools such a helper has no use for. Both are fields of the agent file

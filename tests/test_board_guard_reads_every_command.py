@@ -1,7 +1,7 @@
 """board-repo-guard checks every command bash would run, inside the hook's time limit.
 
 The hook runs as the CLI runs it: the event as JSON on stdin, the answer on stdout. Nothing here runs a command of a test case: the
-guard only reads it. A hook that runs into its 10 s limit lets the call through, so a command too hard to read in time is refused.
+guard only reads it. A hook that runs into its limit lets the call through, so a command too hard to read in time is refused.
 """
 import json
 import os
@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from _support import decision, env_for, make_stub_stackshot, place_stub_module, reason, run_hook, temp_home
 
-LIMIT = 9.0                                                  # seconds; the hook is registered with a timeout of 10
+LIMIT = 9.0                                                  # seconds; well inside the registered timeout
 WRITE = "gh issue close 5 -R acme/board"
 
 # forms in which bash runs the command; `{}` is the command

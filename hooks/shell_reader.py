@@ -13,7 +13,7 @@ import shlex
 import threading
 
 SHELL_WORDS = {"if", "elif", "then", "else", "do", "while", "until", "!", "{", "}"}
-BUDGET = 5.0                                     # seconds to read one command; the hook's own timeout is 10
+BUDGET = 5.0                                     # seconds to read one command; the hook's own timeout is 60
 UNREAD = "a command too hard to read"            # what a guard's scan gives instead of a verdict: nested too deep, or out of time
 
 
