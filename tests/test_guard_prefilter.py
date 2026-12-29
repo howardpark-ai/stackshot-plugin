@@ -1,8 +1,9 @@
-"""The PreToolUse guards that can refuse: each is registered with 60 s, and a shell test stands in front of those whose own first
-check can be asked in shell, so that a call the guard would pass at once starts no interpreter. No refusal may be lost by it.
+"""The PreToolUse guards that can refuse run from one entry, pre-tool-checks.sh: each keeps its 60 s, and pre-tool-checks.py
+starts a guard only for the tools it is for and, where the guard's own first check can be asked of the raw payload, only when a
+word of it is there. No refusal may be lost by either.
 
-The handlers are run as hooks.json writes them, with sh and with bash: against the real guard, where the output must be the direct
-run's and a refusal, and against a stub that records its stdin, where every payload the guard's first check reads must reach it."""
+The entry is run as hooks.json writes it, with sh and with bash: against the real guards, where each refusal must be the direct
+run's, and against stubs that record their stdin, where every payload a guard's first check reads must reach it."""
 import importlib.util
 import json
 import os
@@ -20,16 +21,11 @@ import test_gbrain_redirect_guard as G
 SHELLS = [s for s in ("sh", "bash") if shutil.which(s)]
 GUARDS = ("build-stops.py", "board-repo-guard.py", "gbrain-redirect-guard.py", "subagent-model-gate.py", "wait-loop-guard.py",
           "front-watch-gate.py")
+NOTES = ("recurring-job-note.py", "handoff-item-note.py")
 TESTED = ("board-repo-guard.py", "wait-loop-guard.py", "front-watch-gate.py")
 PROJECT = "prj_testproj"
 FRONT = "acme-front"
 LOOP = "while pgrep -f deploy.sh; do sleep 5; done"
-
-
-def handler(script):
-    groups = json.loads(S.read(os.path.join(S.HOOKS, "hooks.json")))["hooks"]["PreToolUse"]
-    [h] = [h for g in groups for h in g["hooks"] if script in h["command"]]
-    return h
 
 
 def payload(tool, inp, **more):
@@ -60,10 +56,17 @@ def shell(command, data, env, sh="sh"):
     return subprocess.run([sh, "-c", command], input=data.encode(), capture_output=True, env=env, cwd=env.get("HOME", env["CLAUDE_PLUGIN_ROOT"]), timeout=60)
 
 
+def command():
+    return S.entry()["command"]
+
+
 class Timeouts(unittest.TestCase):
-    def test_every_guard_that_can_refuse_has_a_minute(self):
+    def test_every_guard_that_can_refuse_has_a_minute_and_the_entry_more(self):
+        rows = {c[0]: c[3] for c in S.checks_module().CHECKS}
+        self.assertEqual(sorted(rows), sorted(GUARDS + NOTES))
         for script in GUARDS:
-            self.assertEqual(handler(script)["timeout"], 60, script)
+            self.assertEqual(rows[script], 60, script)
+        self.assertGreater(S.entry()["timeout"], max(rows.values()))
 
 
 class Home(unittest.TestCase):
@@ -74,6 +77,9 @@ class Home(unittest.TestCase):
 
 
 class RefusalsSurvive(Home):
+    def root(self):
+        return S.ROOT
+
     def env(self, **extra):
         conf = os.path.join(self.home, ".config", "stackshot")
         os.makedirs(conf, exist_ok=True)
@@ -82,7 +88,7 @@ class RefusalsSurvive(Home):
         roles = os.path.join(self.home, "roles.json")
         with open(roles, "w", encoding="utf-8") as f:
             json.dump({"sessions": {FRONT: {"role": "front", "project": PROJECT}}}, f)
-        env = S.env_for(self.home, BUILD_STOPS_NAME=FRONT, BUILD_STOPS_ROLES=roles, CLAUDE_PLUGIN_ROOT=S.ROOT,
+        env = S.env_for(self.home, BUILD_STOPS_NAME=FRONT, BUILD_STOPS_ROLES=roles, CLAUDE_PLUGIN_ROOT=self.root(),
                         STACKSHOT_DIR=S.make_stub_stackshot(self.home, catalog=False),
                         STACKSHOT_PLUGIN_BUILD_STOPS=json.dumps({"projects": {PROJECT: {"short": "Acme", "repos": ["acme/code"]}}}), **extra)
         env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env["PATH"]
@@ -93,8 +99,10 @@ class RefusalsSurvive(Home):
                                 cwd=self.home, timeout=60)
         self.assertEqual(S.decision(direct.stdout.decode()), "deny", (script, data[:200]))
         for sh in SHELLS:
-            p = shell(handler(script)["command"], data, env, sh)
-            self.assertEqual((p.returncode, p.stdout), (direct.returncode, direct.stdout), (sh, script, data[:200]))
+            p = shell(command(), data, env, sh)
+            out = p.stdout.decode()
+            self.assertEqual((p.returncode, S.decision(out)), (0, "deny"), (sh, script, data[:200], p.stderr))
+            self.assertIn(S.reason(direct.stdout.decode()), S.reason(out), (sh, script, data[:200]))
 
     def test_board_repo_guard(self):
         env = self.env()
@@ -135,7 +143,7 @@ class RefusalsSurvive(Home):
 
     def test_gbrain_redirect_guard(self):
         world = G.Env(self.home)
-        env = dict(world.env, CLAUDE_PLUGIN_ROOT=S.ROOT)
+        env = dict(world.env, CLAUDE_PLUGIN_ROOT=self.root())
         env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env["PATH"]
         direct = payload(G.GB + "put_page", {"slug": G.STUB, "content": "x"})
         portal = payload(G.PX, {"code": 'await codemode.gbrain_put_page({slug: "%s", content: "x"})' % G.STUB})
@@ -148,27 +156,30 @@ class RefusalsSurvive(Home):
 
 
 class GuardRuns(Home):
-    """A stub in each guard's place records its stdin."""
+    """A stub in each check's place records its stdin."""
 
     def setUp(self):
         super().setUp()
-        root = os.path.join(self.home, "plugin")
-        os.makedirs(os.path.join(root, "hooks"))
-        for script in GUARDS:
-            with open(os.path.join(root, "hooks", script), "w", encoding="utf-8") as f:
-                f.write("import os, sys\nopen(os.environ['RUNS'], 'a').write(sys.stdin.read())\n")
+        stub = "import os, sys\nopen(os.path.join(os.environ['RUNS'], os.path.basename(__file__)), 'a').write(sys.stdin.read())\n"
+        root = S.plugin_copy(self.home, stub, GUARDS + NOTES)
         self.runs = os.path.join(self.home, "runs")
+        os.mkdir(self.runs)
         self.env = {"HOME": self.home, "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
                     "CLAUDE_PLUGIN_ROOT": root, "RUNS": self.runs}
+        self.seen = {}
 
     def ran(self, script, data, sh="sh"):
-        if os.path.exists(self.runs):
-            os.remove(self.runs)
-        p = shell(handler(script)["command"], data, self.env, sh)
-        self.assertEqual((p.returncode, p.stderr), (0, b""), (script, data[:200]))
-        if not os.path.exists(self.runs):
+        """Whether `script` got this payload; one run of the entry answers for every script."""
+        if (data, sh, tuple(self.env.items())) not in self.seen:
+            for name in os.listdir(self.runs):
+                os.remove(os.path.join(self.runs, name))
+            p = shell(command(), data, self.env, sh)
+            self.assertEqual((p.returncode, p.stderr), (0, b""), data[:200])
+            self.seen[data, sh, tuple(self.env.items())] = {n: S.read(os.path.join(self.runs, n)) for n in os.listdir(self.runs)}
+        got = self.seen[data, sh, tuple(self.env.items())].get(script)
+        if got is None:
             return False
-        self.assertEqual(S.read(self.runs), data)                  # whole and once
+        self.assertEqual(got, data)                                # whole and once
         return True
 
     def test_every_call_the_guards_first_check_reads_reaches_it(self):
@@ -216,14 +227,17 @@ class GuardRuns(Home):
             self.assertFalse(self.ran(script, data, sh))
         roles = os.path.join(self.home, "elsewhere.json")
         open(roles, "w").close()
+        self.seen.clear()
         self.env["BUILD_STOPS_ROLES"] = roles
         self.assertTrue(self.ran(script, data))
         del self.env["BUILD_STOPS_ROLES"]
         default = os.path.join(self.home, ".local", "state", "stackshot")
         os.makedirs(default)
         open(os.path.join(default, "roles.json"), "w").close()
+        self.seen.clear()
         self.assertTrue(self.ran(script, data))
         os.remove(os.path.join(default, "roles.json"))
+        self.seen.clear()
         del self.env["HOME"]                              # Python then takes the home from the password file: the shell must not guess
         self.assertTrue(self.ran(script, data))
 

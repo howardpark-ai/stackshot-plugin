@@ -21,10 +21,16 @@ lookup), so they ship together and install with one command.
 | `spawn` skill | Spawns a named tmux + Claude Code session through `sala spawn`. |
 | agents `executor`, `deep-engineer`, `sweeper` | The helper subagents the gates and the briefs refer to ([below](#the-helper-agents)). |
 
-The `PreToolUse` guards that can refuse are registered with a 60 s limit, since a hook that runs past its limit lets the call through.
-In front of `board-repo-guard`, `wait-loop-guard` and `front-watch-gate` a shell test starts the guard only
-when the call's text holds a word the guard looks for, and always when the event is over 32 KB or holds a `\u` escape; `build-stops`
-is not started where there is no roles file. A guard that learns to look for a new word needs that word in its test in `hooks.json`.
+`PreToolUse` has one entry in `hooks.json`, `pre-tool-checks.sh`. It runs `pre-tool-checks.py`, which starts one Python and runs
+the checks of the call, each script unchanged: one check in that interpreter, several each in a fork of it (where there is no fork,
+in a process of its own). Which checks a call is for is the table `CHECKS` in `pre-tool-checks.py`: the tool and, for some, a word
+the check looks for, always taken as present when the event is over 32 KB or holds a `\u` escape. A guard that learns to look for a
+new word needs that word in its row, and a new check needs a row there and its name in `pre-tool-checks.sh`.
+
+Each check of several keeps its own time limit, 60 s for a guard that can refuse, since a hook that runs past its limit lets the
+call through; the entry's limit is 180 s, above all of them, and is the only limit of a check that runs alone. Of several outputs
+any refusal wins and the notes are joined. A `pre-tool-checks.py` that fails or ends without its own exit status is not trusted:
+the shell then runs each check on its own, one after another.
 
 ## The helper agents
 
