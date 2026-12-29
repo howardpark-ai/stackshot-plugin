@@ -523,8 +523,11 @@ class Layout(unittest.TestCase):
         wanted = {"board-repo-guard.py", "build-stops.py", "front-watch-gate.py", "claude-project-page.sh", "prompt-stamp.py",
                   "post-tool-note.py", "wait-loop-guard.py", "recurring-job-note.py",
                   "gbrain-redirect-guard.py", "subagent-model-gate.py", "handoff-item-note.py",
-                  "no-ask-watch.py", "cached.py"}
-        self.assertEqual(seen, wanted)
+                  "no-ask-watch.py", "cached.py", "pre-tool-checks.sh"}
+        rows = {c[0] for c in S.checks_module().CHECKS}
+        for name in rows:
+            self.assertTrue(os.path.isfile(os.path.join(root, "hooks", name)), name)
+        self.assertEqual(seen | rows, wanted)
         for a in ("executor", "deep-engineer", "sweeper"):
             text = S.read(os.path.join(root, "agents", a + ".md"))
             self.assertTrue(text.startswith("---\nname: " + a + "\n"), a)

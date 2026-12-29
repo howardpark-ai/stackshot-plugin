@@ -113,6 +113,30 @@ def run_hook(name, payload, env, args=(), timeout=30, cwd=None):
     return r.returncode, r.stdout, r.stderr
 
 
+def entry():
+    """The one PreToolUse entry of hooks.json."""
+    [group] = json.loads(read(os.path.join(HOOKS, "hooks.json")))["hooks"]["PreToolUse"]
+    [hook] = group["hooks"]
+    return hook
+
+
+def checks_module():
+    spec = importlib.util.spec_from_file_location("_checks", os.path.join(HOOKS, "pre-tool-checks.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def plugin_copy(home, stub=None, scripts=()):
+    """A plugin root under `home` with the hooks; each of `scripts` replaced by the text `stub`."""
+    root = os.path.join(home, "plugin")
+    shutil.copytree(HOOKS, os.path.join(root, "hooks"), ignore=shutil.ignore_patterns("__pycache__"))
+    for name in scripts:
+        with open(os.path.join(root, "hooks", name), "w", encoding="utf-8") as f:
+            f.write(stub)
+    return root
+
+
 def decision(stdout):
     """'deny' | 'note' | 'allow' for a PreToolUse hook's stdout (empty means allow)."""
     if not stdout.strip():
