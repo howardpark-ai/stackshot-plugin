@@ -46,7 +46,8 @@ class Cached(unittest.TestCase):
         found = commands("build-stops.py")
         self.assertTrue(found)
         for command in found:
-            self.assertEqual(command, 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/build-stops.py"')
+            self.assertTrue(command.endswith('python3 "${CLAUDE_PLUGIN_ROOT}/hooks/build-stops.py"'), command)
+            self.assertNotIn("cached.py", command)
 
     def test_bytecode_goes_to_the_cache_folder_and_is_reused(self):
         for extra, cache in (({}, os.path.join(self.home, ".cache")),

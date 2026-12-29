@@ -26,31 +26,31 @@
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/build-stops.py\"", "timeout": 10}
+          {"type": "command", "command": "[ -n \"$HOME\" ] && [ ! -f \"${BUILD_STOPS_ROLES:-$HOME/.local/state/stackshot/roles.json}\" ] && exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/build-stops.py\"", "timeout": 60}
         ]
       },
       {
         "matcher": "Bash|mcp__.*",
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/board-repo-guard.py\"", "timeout": 10}
+          {"type": "command", "command": "p=$(cat); if [ ${#p} -le 32768 ]; then case \"$p\" in *'\\u'*|*gh*|*codemode*|*[Oo][Ww][Nn][Ee][Rr]'\"'*|*[Rr][Ee][Pp][Oo]'\"'*) ;; *) exit 0 ;; esac; fi; printf %s \"$p\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/board-repo-guard.py\"", "timeout": 60}
         ]
       },
       {
         "matcher": "mcp__.*",
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/gbrain-redirect-guard.py\"", "timeout": 10}
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/gbrain-redirect-guard.py\"", "timeout": 60}
         ]
       },
       {
         "matcher": "Agent|Task",
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/subagent-model-gate.py\"", "timeout": 10}
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/subagent-model-gate.py\"", "timeout": 60}
         ]
       },
       {
         "matcher": "Bash",
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/wait-loop-guard.py\"", "timeout": 10}
+          {"type": "command", "command": "p=$(cat); if [ ${#p} -le 32768 ]; then case \"$p\" in *'\\u'*|*pgrep*|*pkill*|*pidof*|*while*|*until*|*journalctl*|*tail*) ;; *) exit 0 ;; esac; fi; printf %s \"$p\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/wait-loop-guard.py\"", "timeout": 60}
         ]
       },
       {
@@ -68,7 +68,7 @@
       {
         "matcher": "ScheduleWakeup|CronCreate|Monitor|Bash",
         "hooks": [
-          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/front-watch-gate.py\"", "timeout": 10}
+          {"type": "command", "command": "p=$(cat); if [ ${#p} -le 32768 ]; then case \"$p\" in *'\\u'*|*gh*|*run_in_background*|*ScheduleWakeup*|*CronCreate*|*Monitor*) ;; *) exit 0 ;; esac; fi; printf %s \"$p\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/front-watch-gate.py\"", "timeout": 60}
         ]
       }
     ],
